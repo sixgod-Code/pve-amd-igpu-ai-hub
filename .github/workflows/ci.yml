@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    name: Syntax & Secret Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Shell syntax check (bash -n)
+        run: |
+          for f in scripts/*.sh; do
+            bash -n "$f"
+            echo "OK $f"
+          done
+
+      - name: Python syntax check (py_compile)
+        run: python3 -m py_compile services/*.py
+
+      - name: Node.js syntax check (node --check)
+        run: node --check scripts/sse-stress-test.mjs
+
+      - name: Secret audit (SECRET_AUDIT=0)
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          patterns = [
+              re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),
+              re.compile(r"\bsk-[A-Za-z0-9_-]{24,}\b"),
+              re.compile(r"""(?i)(?:secret_key|api_key|password|passwd)\s*[:=]\s*["'][^"']{12,}["']"""),
+          ]
+          placeholders = ("REPLACE_WITH_", "你的密钥", "xxx", "<redacted>")
+          hits = []
+          for root, dirs, files in os.walk("."):
+              dirs[:] = [d for d in dirs if d not in (".git", ".github", "__pycache__")]
+              for name in files:
+                  path = os.path.join(root, name)
+                  try:
+                      lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+                  except OSError:
+                      continue
+                  for num, line in enumerate(lines, 1):
+                      if any(p in line for p in placeholders):
+                          continue
+                      if any(p.search(line) for p in patterns):
+                          hits.append(f"{path}:{num}")
+          if hits:
+              print("Potential secret(s) found:", ", ".join(hits))
+              sys.exit(1)
+          print("SECRET_AUDIT=0")
+          PY

@@ -3,6 +3,7 @@
 *.env
 *.key
 *.pem
+.api_key
 .ser6_api_key
 *勿外传*
 *.bak

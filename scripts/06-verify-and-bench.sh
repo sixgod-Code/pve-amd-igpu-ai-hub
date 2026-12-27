@@ -12,6 +12,7 @@
 # ==============================================================================
 set -euo pipefail
 
+# 统一密钥文件路径为 /etc/caddy/.api_key；兼容旧部署遗留的 .ser6_api_key
 KEY_FILE="${KEY_FILE:-/etc/caddy/.api_key}"
 [ -f "$KEY_FILE" ] || KEY_FILE="/etc/caddy/.ser6_api_key"
 API_KEY=$(cat "$KEY_FILE")
