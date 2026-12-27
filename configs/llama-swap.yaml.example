@@ -1,0 +1,53 @@
+# llama-swap 配置文件模板（AMD Radeon 680M 52GB Vulkan 全层卸载 + 多模态视觉 + 闲置自卸）
+# 放置路径：/opt/llama-swap/config.yaml
+# 校验命令：/usr/local/bin/llama-swap -config /opt/llama-swap/config.yaml -validate
+
+healthCheckTimeout: 240
+logLevel: info
+
+macros:
+  # 32K 上下文 + Q8_0 KV 缓存 + FlashAttention + 思考预算限制（防止长思考死循环输出 0 字）
+  "llama_vk_32k": >
+    /usr/local/bin/llama-server
+    --host 127.0.0.1
+    --port ${PORT}
+    -ngl 99
+    -t 8
+    -c 32768
+    -ctk q8_0
+    -ctv q8_0
+    -fa on
+    --jinja
+    --reasoning-budget 1024
+    --metrics
+
+  # Dense 30B 模型使用 16K 上下文以兼顾显存余量与速度
+  "llama_vk_16k": >
+    /usr/local/bin/llama-server
+    --host 127.0.0.1
+    --port ${PORT}
+    -ngl 99
+    -t 8
+    -c 16384
+    -ctk q8_0
+    -ctv q8_0
+    -fa on
+    --jinja
+    --reasoning-budget 1024
+    --metrics
+
+models:
+  # 1. 综合总冠军（满血 UD-Q4_K_XL 33.74 GiB + 原配多模态视觉看图 mmproj）
+  "heretic/qwen4-35b":
+    ttl: 1800 # 闲置 30 分钟自动卸载模型，整机功耗归回 ~4.7W 静音待机
+    cmd: "${llama_vk_32k} -m /opt/models/heretic-qwen4/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-Q4_K_XL-00001-of-00002.gguf --mmproj /opt/models/heretic-qwen4/mmproj-Qwen4-35B-A3B-BF16.gguf"
+
+  # 2. 极速日常与逻辑之王（QAT UD-Q4_K_XL 13.26 GiB + 原配多模态视觉看图 mmproj）
+  "heretic/gemma4-26b":
+    ttl: 1800
+    cmd: "${llama_vk_32k} -m /opt/models/heretic-gemma4/gemma-4-26B-A4B-it-qat-heretic-UD-Q4_K_XL.gguf --mmproj /opt/models/heretic-gemma4/mmproj-gemma-4-26B-A4B-it-qat-heretic-F16.gguf"
+
+  # 3. 工程代码极简派（30B Dense Q4_K_M 15.76 GiB）
+  "atomic/muse-1.5-30b":
+    ttl: 1800
+    cmd: "${llama_vk_16k} -m /opt/models/atomic-muse/Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf"

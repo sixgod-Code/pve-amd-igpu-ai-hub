@@ -1,0 +1,44 @@
+# 本地无追踪 SearXNG 配置模板
+# 放置路径：/opt/searxng/settings.yml（容器内挂载为 /etc/searxng/settings.yml:ro）
+# 部署前请执行 `openssl rand -hex 32` 替换下方的 secret_key
+
+use_default_settings: true
+
+general:
+  debug: false
+  instance_name: "Private Local Search"
+  contact_url: "mailto:admin@local.invalid"
+
+server:
+  secret_key: "REPLACE_WITH_OPENSSL_RAND_HEX_32"
+  limiter: false
+  image_proxy: false
+  method: "GET"
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "zh-CN"
+  formats:
+    - html
+    - json
+
+ui:
+  static_use_hash: true
+
+# 禁用易触发限流/慢响应的引擎，保留高可用国际引擎（容器经旁路由匿名出海）
+engines:
+  - name: bing
+    disabled: false
+  - name: duckduckgo
+    disabled: false
+  - name: wikipedia
+    disabled: false
+  - name: google
+    disabled: false
+  - name: startpage
+    disabled: false
+  - name: brave
+    disabled: true
+  - name: baidu
+    disabled: true

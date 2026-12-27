@@ -1,0 +1,21 @@
+# Secrets & local runtime files
+.env
+*.env
+*.key
+*.pem
+.ser6_api_key
+*勿外传*
+*.bak
+*.bak.*
+
+# Models & caches
+*.gguf
+*.onnx
+*.bin
+models/
+venv/
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
+Thumbs.db

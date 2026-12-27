@@ -1,0 +1,17 @@
+[Unit]
+Description=Transparent OpenAI WebSearch Proxy (-web aliases via local SearXNG)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/websearch-proxy
+# 注意：SEARXNG_URL 不要带 /search 后缀，程序内部会自动拼接 /search
+Environment=LLM_UPSTREAM_URL=http://127.0.0.1:8080
+Environment=SEARXNG_URL=http://127.0.0.1:8888
+ExecStart=/opt/websearch-proxy/venv/bin/uvicorn server:app --host 127.0.0.1 --port 8085 --no-access-log
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

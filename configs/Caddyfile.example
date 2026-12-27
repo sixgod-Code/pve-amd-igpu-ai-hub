@@ -1,0 +1,45 @@
+# Caddy 统一反代网关模板（已根治 SSE gzip 缓冲假死问题）
+# 放置路径：/etc/caddy/Caddyfile
+# 重要提醒：切勿在顶层全局开启 `encode zstd gzip`，否则会劫持缓冲 /v1/chat/completions 的 SSE 流！
+
+:80 {
+    # 1. 100% 离线私有语音网关（SenseVoice STT + Kokoro TTS），禁用压缩
+    @audio path /v1/audio/*
+    handle @audio {
+        @unauth_audio {
+            not header Authorization "Bearer REPLACE_WITH_YOUR_STRONG_API_KEY"
+        }
+        respond @unauth_audio "Unauthorized" 401
+        reverse_proxy 127.0.0.1:8090 {
+            flush_interval -1
+        }
+    }
+
+    # 2. OpenAI 兼容大模型 API（透明代理 -web 匿名联网 + 纯离线直通），禁用压缩 + 无限流式超时
+    @api path /v1/* /ollama/*
+    handle @api {
+        @unauth {
+            not header Authorization "Bearer REPLACE_WITH_YOUR_STRONG_API_KEY"
+        }
+        respond @unauth "Unauthorized" 401
+        uri strip_prefix /ollama
+        @dupv1 path_regexp dup ^/v1/v1/(.*)$
+        rewrite @dupv1 /v1/{re.dup.1}
+        reverse_proxy 127.0.0.1:8085 {
+            flush_interval -1
+            transport http {
+                read_timeout 0
+                write_timeout 0
+                response_header_timeout 300s
+            }
+        }
+    }
+
+    # 3. Open WebUI 网页端（仅对前端静态网页启用压缩）
+    handle {
+        encode zstd gzip
+        reverse_proxy 127.0.0.1:3000 {
+            flush_interval -1
+        }
+    }
+}
