@@ -21,7 +21,7 @@ macros:
     --reasoning-budget 1024
     --metrics
 
-  # Dense 30B 模型使用 16K 上下文以兼顾显存余量与速度
+  # Dense 30B 模型使用 16K 上下文 + 512 思考预算，兼顾显存余量与响应速度
   "llama_vk_16k": >
     /usr/local/bin/llama-server
     --host 127.0.0.1
@@ -33,7 +33,7 @@ macros:
     -ctv q8_0
     -fa on
     --jinja
-    --reasoning-budget 1024
+    --reasoning-budget 512
     --metrics
 
 models:

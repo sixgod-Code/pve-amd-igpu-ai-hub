@@ -1,5 +1,7 @@
+import ctypes
 import gc
 import io
+import os
 import re
 import resource
 import threading
@@ -106,6 +108,22 @@ def _get_tts() -> sherpa_onnx.OfflineTts:
     return _tts
 
 
+def _trim_libc_heap():
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
+def _current_rss_mb() -> float:
+    try:
+        with open("/proc/self/statm", "r", encoding="utf-8") as fh:
+            rss_pages = int(fh.read().split()[1])
+        return round(rss_pages * os.sysconf("SC_PAGE_SIZE") / (1024.0 * 1024.0), 1)
+    except Exception:
+        return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
+
+
 def _idle_reaper():
     global _asr, _tts
     while True:
@@ -116,6 +134,7 @@ def _idle_reaper():
             with _tts_lock:
                 _tts = None
             gc.collect()
+            _trim_libc_heap()
 
 
 threading.Thread(target=_idle_reaper, daemon=True).start()
@@ -165,13 +184,12 @@ class SpeechRequest(BaseModel):
 
 @app.get("/v1/audio/health")
 def health():
-    rss_mb = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
     return {
         "ok": True,
         "privacy": "100% local offline sherpa-onnx (zero third-party calls, zero transcript logging)",
         "asr_loaded": _asr is not None,
         "tts_loaded": _tts is not None,
-        "rss_mb": rss_mb,
+        "rss_mb": _current_rss_mb(),
     }
 
 

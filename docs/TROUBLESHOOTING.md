@@ -109,3 +109,39 @@ AI 容器网关指向旁路由后，直接从 `huggingface.co` 拉取 65 GB 权�
 
 ### 修复方案
 修改前要么先停止客户端后台进程，要么直接通过运行中的接口 `PUT http://127.0.0.1:3842/api/config` 同步刷新内存与磁盘，再用 `GET /api/export` 核验生效后在浏览器按 `F5` 刷新。
+
+---
+
+## 坑 9：多轮 `-web` 对话每次都要重算全部历史上下文（KV Cache 前缀击穿！）
+
+### 现象与根因
+连续 10 轮 `-web` 对话到第 10 轮（`promptTokens = 12,697`）时，首字等待高达 `63 秒`。原因是初版 `websearch_proxy.py` 每轮都把动态联网结果改写进最开头的 `messages[0]`（System Prompt），导致整个对话前缀哈希每轮全变，彻底打穿 `llama-server` 的 KV Cache，被迫从头重算全部历史上下文！
+
+### 修复方案
+在 `services/websearch_proxy.py` 中改为将搜索结果追加到**最后一条 `user` 消息**（同时兼容纯文本 `str` 与多模态图片 `list` 结构），使前 `N-1` 轮对话前缀保持字节级 100% 不变，直接命中 `llama-server` 的 `cache_n` 复用，多轮 `-web` 首字延迟骤降 **5–10 倍**！
+
+---
+
+## 坑 10：`SearXNG` 容器日志明文泄露搜索词 & 失效引擎拖慢 10 秒
+
+### 现象与根因
+1. 当 `google` 报 403 或 `google cse` / `wikidata` 超时 10 秒时，`SearXNG` 会把包含用户中文查询词的完整 URL 打印到 Docker 默认 `json-file` 日志里，造成隐私残留且每次搜索白等 5–10 秒。
+2. 未配置 `/etc/docker/daemon.json` 日志轮转上限。
+
+### 修复方案
+1. 启动 `searxng` 容器时强制加 **`--log-driver none`**（彻底零搜索日志落盘），并在 `settings.yml` 中禁用 `google` / `google cse` / `wikidata` / `brave` / `baidu`，将 `request_timeout` 收紧到 `3.5s`。
+2. 配置 `/etc/docker/daemon.json` 限制其他容器日志为 `20m × 3`。
+
+---
+
+## 坑 11：`voice-gateway` 闲置卸载后 RSS 仍占 817 MB & Ubuntu LXC `rsyslogd` 刷爆 PVE `dmesg`
+
+### 现象与根因
+1. `voice-gateway` 闲置 30 分钟后虽已销毁 Python 引用，但 glibc/ONNX Runtime 不会自动归还大块 C++ 堆给内核，且 `ru_maxrss` 只显示历史最高水位。
+2. Ubuntu 24.04 LXC 模板自带的冗余 `rsyslogd` 与 Proxmox AppArmor 冲突，每秒向宿主机 `dmesg` 刷出数十条 `apparmor="DENIED" ... profile="rsyslogd"`。
+3. `Open WebUI` 默认 `--network host` 监听 `0.0.0.0:3000` 绕过 Caddy，且启动时外联 HF Hub。
+
+### 修复方案
+1. `services/voice_gateway.py` 在 `gc.collect()` 后增加 `ctypes.CDLL("libc.so.6").malloc_trim(0)` 强制归还物理内存，并将 `/v1/audio/health` 改为读 `/proc/self/statm` 实时 RSS。
+2. 容器内停用 `rsyslog` 与 `postfix`，清理失败单元 `proxmox-regenerate-snakeoil.service`。
+3. `Open WebUI` 增加 `-e HOST=127.0.0.1 -e ENABLE_VERSION_UPDATE_CHECK=false -e HF_HUB_OFFLINE=1 -e CORS_ALLOW_ORIGIN=...`，对外仅暴露 `:80` 与 `:22`。

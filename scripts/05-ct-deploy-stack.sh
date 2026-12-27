@@ -16,12 +16,26 @@ cp -a "${REPO_ROOT}/configs/llama-swap.yaml.example" /opt/llama-swap/config.yaml
 cp -a "${REPO_ROOT}/configs/systemd/llama-swap.service" /etc/systemd/system/llama-swap.service
 /usr/local/bin/llama-swap -config /opt/llama-swap/config.yaml -validate
 
-echo "[2/6] 部署无追踪 SearXNG (Docker 127.0.0.1:8888 -> 8080)..."
+echo "[2/6] 配置 Docker 日志轮转并部署无追踪 SearXNG (--log-driver none，彻底零搜索词落盘)..."
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'EOF'
+{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "20m",
+    "max-file": "3"
+  }
+}
+EOF
+systemctl restart docker
+sleep 2
+
 SEARX_SEC=$(openssl rand -hex 32)
 sed "s|REPLACE_WITH_OPENSSL_RAND_HEX_32|${SEARX_SEC}|g" \
   "${REPO_ROOT}/configs/searxng-settings.yml.example" > /opt/searxng/settings.yml
 docker rm -f searxng 2>/dev/null || true
 docker run -d --name searxng --restart unless-stopped \
+  --log-driver none \
   -p 127.0.0.1:8888:8080 \
   -v /opt/searxng/settings.yml:/etc/searxng/settings.yml:ro \
   searxng/searxng:latest
@@ -58,17 +72,27 @@ if [ ! -f "${KO_DIR}/model.onnx" ]; then
 fi
 cp -a "${REPO_ROOT}/configs/systemd/voice-gateway.service" /etc/systemd/system/voice-gateway.service
 
-echo "[5/6] 部署 Open WebUI (Docker --network host :3000)..."
+echo "[5/6] 部署 Open WebUI (仅监听 127.0.0.1:3000 由 Caddy 统一代理，关闭后台更新与 HF 外联)..."
+LAN_IP=$(hostname -I | awk '{print $1}')
 docker rm -f open-webui 2>/dev/null || true
 docker run -d --name open-webui --restart unless-stopped \
   --network host \
   -v open-webui:/app/backend/data \
+  -e HOST=127.0.0.1 \
   -e PORT=3000 \
   -e OPENAI_API_BASE_URLS=http://127.0.0.1:8085/v1 \
   -e OPENAI_API_KEYS=local-igpu \
   -e ENABLE_OLLAMA_API=false \
+  -e ENABLE_VERSION_UPDATE_CHECK=false \
+  -e HF_HUB_OFFLINE=1 \
+  -e CORS_ALLOW_ORIGIN="http://${LAN_IP}" \
   -e WEBUI_NAME="Private iGPU AI Hub" \
   ghcr.io/open-webui/open-webui:main
+
+# 停用 Ubuntu LXC 模板冗余服务，消除 PVE 宿主机 dmesg AppArmor 刷屏与多余端口
+systemctl disable --now rsyslog.service syslog.socket postfix.service postfix@-.service 2>/dev/null || true
+systemctl disable proxmox-regenerate-snakeoil.service 2>/dev/null || true
+systemctl reset-failed 2>/dev/null || true
 
 echo "[6/6] 生成强随机 API Key 并启动 Caddy（已禁用 API gzip 缓冲）..."
 if [ ! -f /etc/caddy/.api_key ]; then

@@ -39,7 +39,7 @@ def _client() -> httpx.AsyncClient:
     global _http
     if _http is None or _http.is_closed:
         _http = httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0),
+            timeout=httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0),
             follow_redirects=True,
         )
     return _http
@@ -250,15 +250,26 @@ async def chat_completions(request: Request):
             query = _build_search_query(messages)
             results = await _search_searxng(query)
             grounding = _build_grounding_prompt(query, results)
-            new_messages = list(messages)
-            if new_messages and isinstance(new_messages[0], dict) and new_messages[0].get("role") == "system":
-                existing_sys = _extract_text(new_messages[0].get("content"))
-                new_messages[0] = {
-                    "role": "system",
-                    "content": f"{existing_sys}\n\n{grounding}".strip(),
-                }
+            # Keep historical prefix intact for llama.cpp KV-cache reuse:
+            # inject dynamic web search grounding into the LAST user message (supports both str and multimodal list).
+            new_messages = [dict(m) if isinstance(m, dict) else m for m in messages]
+            last_user_idx = -1
+            for idx in range(len(new_messages) - 1, -1, -1):
+                if isinstance(new_messages[idx], dict) and new_messages[idx].get("role") == "user":
+                    last_user_idx = idx
+                    break
+            if last_user_idx >= 0:
+                u_msg = new_messages[last_user_idx]
+                u_content = u_msg.get("content")
+                if isinstance(u_content, list):
+                    u_msg["content"] = list(u_content) + [
+                        {"type": "text", "text": f"\n\n{grounding}"}
+                    ]
+                else:
+                    base_text = "" if u_content is None else str(u_content)
+                    u_msg["content"] = f"{base_text}\n\n{grounding}".strip()
             else:
-                new_messages.insert(0, {"role": "system", "content": grounding})
+                new_messages.append({"role": "user", "content": grounding})
             payload["messages"] = new_messages
         forward_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     else:
